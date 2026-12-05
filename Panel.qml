@@ -4,7 +4,6 @@ import Quickshell
 import Quickshell.Io
 import qs.Ui
 import qs.Commons
-import qs.Commons as Commons
 
 // TokenGauge bar widget. All data comes from one long-lived
 // `tokengauge.py --watch` process: it prints a snapshot as a JSON line every
@@ -16,7 +15,21 @@ Panel {
   ipcTarget: "dev.tayters.tokengauge"
   manageIpc: false
 
-  Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+  // Omarchy 4.0 has no translation or number formatting helpers, so load the
+  // strings and format numbers here.
+  QtObject {
+    id: strings
+    property var table: ({})
+    function t(key) { return table[key] || "" }
+  }
+
+  FileView {
+    path: Qt.resolvedUrl("i18n/en.json")
+    blockLoading: true
+    onLoaded: strings.table = JSON.parse(text())
+  }
+
+  function formatNumber(n, decimals) { return Number(n).toLocaleString(Qt.locale(), "f", decimals) }
 
   property var snapshot: ({})
   property bool backendDown: false
@@ -33,6 +46,7 @@ Panel {
 
   readonly property color fg: bar ? bar.foreground : Color.foreground
   readonly property color dimFg: Qt.darker(fg, 1.4)
+  // The bar can be transparent, where its text color differs from the popup's.
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
   readonly property color cardFill: Style.normalFillFor(fg, Color.accent, Color.urgent)
   readonly property color trackFill: Style.selectedFillFor(fg, Color.accent)
@@ -83,13 +97,13 @@ Panel {
 
   function formatTokens(n) {
     var size = Math.abs(n)
-    if (size >= 1e9) return Commons.I18n.formatNumber(n / 1e9, 1) + "B"
-    if (size >= 1e6) return Commons.I18n.formatNumber(n / 1e6, 1) + "M"
-    if (size >= 1e3) return Commons.I18n.formatNumber(Math.round(n / 1e3), 0) + "K"
-    return Commons.I18n.formatNumber(n, 0)
+    if (size >= 1e9) return formatNumber(n / 1e9, 1) + "B"
+    if (size >= 1e6) return formatNumber(n / 1e6, 1) + "M"
+    if (size >= 1e3) return formatNumber(Math.round(n / 1e3), 0) + "K"
+    return formatNumber(n, 0)
   }
 
-  function formatPercent(percent) { return Commons.I18n.formatNumber(Math.round(percent), 0) }
+  function formatPercent(percent) { return formatNumber(Math.round(percent), 0) }
 
   function formatRelative(epochSeconds) {
     var seconds = Math.floor(epochSeconds - nowMs / 1000)
@@ -101,13 +115,13 @@ Panel {
   }
 
   function formatClock(epochSeconds) {
-    return new Date(epochSeconds * 1000).toLocaleTimeString(Qt.locale(Commons.I18n.formatLocale), Locale.ShortFormat)
+    return new Date(epochSeconds * 1000).toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
   }
 
   function weekdayLetter(isoDay) {
     var parts = isoDay.split("-")
     var day = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]))
-    return Qt.locale(Commons.I18n.formatLocale).standaloneDayName(day.getDay(), Locale.NarrowFormat)
+    return Qt.locale().standaloneDayName(day.getDay(), Locale.NarrowFormat)
   }
 
   // ---- derived values
@@ -250,7 +264,7 @@ Panel {
     onTriggered: root.nowMs = Date.now()
   }
 
-  ShellIpc {
+  IpcHandler {
     target: "dev.tayters.tokengauge"
 
     function open(): void { root.open() }
@@ -285,7 +299,6 @@ Panel {
     Grid {
       id: barContent
       anchors.centerIn: parent
-      scale: button.pressScale
       // One row or one column. A fixed column count would leave spacing for
       // the empty columns, which reads as a gap beside the widget.
       columns: button.vertical ? 1 : -1
@@ -310,13 +323,14 @@ Panel {
 
           ToolGlyph {
             provider: badge.modelData.id
+            tint: root.barForeground
             name: badge.modelData.name
           }
 
           BarText {
             visible: badge.modelData.fallback !== ""
             text: badge.modelData.fallback
-            color: root.fg
+            color: root.barForeground
           }
 
           // Its own grid so the percents sit closer than the glyph does.
@@ -336,7 +350,7 @@ Panel {
                 BarText {
                   visible: percentItem.index > 0 && !button.vertical
                   text: "/"
-                  color: root.dimFg
+                  color: Qt.darker(root.barForeground, 1.4)
                 }
 
                 BarText {
@@ -353,14 +367,14 @@ Panel {
       BarText {
         visible: !root.showBadges
         text: root.gaugeGlyph
-        color: root.fg
+        color: root.barForeground
         font.pixelSize: Style.bar.iconFont
       }
 
       BarText {
         visible: !root.showBadges && root.barText !== ""
         text: root.barText
-        color: root.display !== "tokens" && root.highestPercent >= 0 ? root.percentColor(root.highestPercent) : root.fg
+        color: root.display !== "tokens" && root.highestPercent >= 0 ? root.percentColor(root.highestPercent) : root.barForeground
       }
     }
   }
