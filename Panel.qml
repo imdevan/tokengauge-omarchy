@@ -201,6 +201,7 @@ Panel {
     var command = ["python3", scriptPath, "--watch", "--interval", String(setting("refreshSeconds", 60))]
     if (!setting("claude", true)) command.push("--no-claude")
     if (!setting("codex", true)) command.push("--no-codex")
+    if (!setting("antigravity", true)) command.push("--no-antigravity")
     if (!setting("accountLimits", true)) command.push("--no-account-limits")
     if (!setting("omarchyAgents", true)) command.push("--no-omarchy")
     if (setting("anthropicApi", false)) command.push("--anthropic-api")
@@ -496,7 +497,8 @@ Panel {
   }
 
   // Hand-drawn marks in the style of Claude and ChatGPT, tuned to stay legible
-  // at bar size. Any other agent gets its initial in a ring.
+  // at bar size. Antigravity gets the Nerd Font dinosaur; any other agent gets
+  // its initial in a ring.
   component ToolGlyph: Canvas {
     id: glyph
     property string provider: ""
@@ -504,6 +506,7 @@ Panel {
     property color tint: root.fg
     readonly property bool spark: provider === "claudeCode" || provider === "anthropicAPI"
     readonly property bool knot: provider === "codex" || provider === "openAIAPI"
+    readonly property bool dino: provider === "antigravity"
 
     width: Style.space(16)
     height: width
@@ -520,7 +523,9 @@ Panel {
       ctx.translate(width / 2, height / 2)
       ctx.fillStyle = tint
       ctx.strokeStyle = tint
-      if (spark) {
+      if (dino) {
+        // Drawn by the Text below.
+      } else if (spark) {
         // Rays of uneven length and spacing, narrow at the center and blunt at
         // the tip, so they stay separate instead of merging into a disc.
         var rays = [[-90, 0.98], [-58, 0.84], [-27, 0.96], [5, 0.82], [36, 0.98], [66, 0.86],
@@ -562,6 +567,15 @@ Panel {
           ctx.restore()
         }
       }
+    }
+
+    Text {
+      visible: glyph.dino
+      anchors.centerIn: parent
+      text: String.fromCodePoint(0xf1362)  // md-google_downasaur
+      color: glyph.tint
+      font.family: root.fontFamily
+      font.pixelSize: glyph.height
     }
   }
 

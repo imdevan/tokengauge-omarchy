@@ -68,9 +68,15 @@
         "defaultValue": true
       },
       {
+        "key": "antigravity",
+        "type": "boolean",
+        "label": "Track Antigravity",
+        "defaultValue": true
+      },
+      {
         "key": "accountLimits",
         "type": "boolean",
-        "label": "Claude plan limits",
+        "label": "Claude and Antigravity plan limits",
         "defaultValue": true
       },
       {

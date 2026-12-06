@@ -2,7 +2,7 @@
 """TokenGauge backend: AI token usage and plan limits as JSON.
 
 A Linux port of the provider logic in the TokenGauge macOS app. Reads Claude
-Code and Codex CLI session logs, takes plan limits and every other agent from
+Code and Codex CLI session logs and Antigravity CLI conversations, takes plan limits and every other agent from
 the usage records Omarchy's own collectors keep, and optionally org usage from
 the Anthropic and OpenAI Admin APIs. Without those records it falls back to the
 endpoint behind Claude Code's /usage screen and the limits in Codex's logs.
@@ -22,6 +22,7 @@ import os
 import re
 import select
 import shutil
+import sqlite3
 import subprocess
 import sys
 import time
@@ -41,8 +42,8 @@ MAX_RESPONSE = 4 * 1024 * 1024
 MAX_PAGES = 20
 API_TTL = 300
 AGENT_TTL = 900
-# Omarchy's record names for the two agents read from their own logs too.
-RECORD_IDS = {"claudeCode": "claude", "codex": "codex"}
+# Omarchy's record names for the agents read from their own logs too.
+RECORD_IDS = {"claudeCode": "claude", "codex": "codex", "antigravity": "antigravity"}
 
 
 @dataclass
@@ -682,6 +683,214 @@ def codex(cache, record=None):
     return snap
 
 
+# ---- Antigravity
+#
+# `agy` keeps one SQLite database per conversation, with protobuf blobs and no
+# published schema, so the field numbers below may change with an agy update.
+
+
+def varint(data, i):
+    value = shift = 0
+    while True:
+        byte = data[i]
+        i += 1
+        value |= (byte & 0x7F) << shift
+        if byte < 0x80:
+            return value, i
+        shift += 7
+        if shift > 63:
+            raise ValueError("varint too long")
+
+
+def proto(data):
+    """The integer and length-delimited fields of a protobuf message, by number.
+    Anything malformed gives an empty result."""
+    fields, i = {}, 0
+    if not isinstance(data, bytes):
+        return fields
+    try:
+        while i < len(data):
+            key, i = varint(data, i)
+            number, wire = key >> 3, key & 7
+            if wire == 0:
+                fields[number], i = varint(data, i)
+            elif wire == 2:
+                size, i = varint(data, i)
+                if i + size > len(data):
+                    return {}
+                fields[number], i = data[i:i + size], i + size
+            elif wire in (1, 5):
+                i += 8 if wire == 1 else 4
+            else:
+                return {}
+    except (IndexError, ValueError):
+        return {}
+    return fields
+
+
+def parse_antigravity(path):
+    """One event per model call. A step that called the model holds its start
+    time (1.1) and usage (9); gen_metadata names the model by response id."""
+    try:
+        database = sqlite3.connect(f"{Path(path).absolute().as_uri()}?mode=ro", uri=True, timeout=1)
+        try:
+            steps = database.execute("SELECT metadata FROM steps ORDER BY idx").fetchall()
+            generations = database.execute("SELECT data FROM gen_metadata ORDER BY idx").fetchall()
+        finally:
+            database.close()
+    except sqlite3.Error:
+        return None
+
+    models = {}
+    for (data,) in generations:
+        call = proto(proto(data).get(1))
+        response, model = proto(call.get(4)).get(11), call.get(19)
+        if response and isinstance(model, bytes):
+            models[response] = model.decode("utf-8", "replace")[:80]
+
+    events = []
+    for (data,) in steps:
+        step = proto(data)
+        usage, ts = proto(step.get(9)), as_int(proto(step.get(1)).get(1))
+        # Field 3 is all output, thinking included.
+        tokens = Tokens(as_int(usage.get(2)), as_int(usage.get(3)), as_int(usage.get(5)), as_int(usage.get(4)))
+        if not ts or not tokens.total:
+            continue
+        response = usage.get(11)
+        events.append(Event(ts, models.get(response, "unknown"), tokens, response))
+    return events
+
+
+class DatabaseCache:
+    """Re-reads a conversation only when it or its write-ahead log changes."""
+
+    def __init__(self):
+        self.entries = {}
+
+    def scan(self, root, cutoff):
+        seen = {}
+        for path in root.glob("*.db"):
+            stamp, newest = [], 0
+            for file in (path, Path(f"{path}-wal")):
+                try:
+                    info = file.stat()
+                except OSError:
+                    continue
+                stamp.append((info.st_mtime_ns, info.st_size))
+                newest = max(newest, info.st_mtime)
+            if newest < cutoff:
+                continue
+            cached = self.entries.get(path)
+            if cached and cached[0] == stamp:
+                seen[path] = cached
+                continue
+            events = parse_antigravity(path)
+            if events is None:
+                # Busy or unreadable: keep what was there and try again next time.
+                if cached:
+                    seen[path] = cached
+            else:
+                seen[path] = (stamp, events)
+        self.entries = seen
+        return [events for _, events in seen.values()]
+
+
+def antigravity_root():
+    return Path.home() / ".gemini" / "antigravity-cli" / "conversations"
+
+
+class AntigravityQuota:
+    """Plan limits from `agy -p /usage`, which signs in by itself, so no token
+    is read here. Results last 5 minutes and are shared on disk, since every bar
+    runs its own backend.
+    """
+
+    # Older versions send "/usage" to the model as a prompt, spending quota.
+    MINIMUM = (1, 1, 11)
+
+    def __init__(self):
+        self.path = cache_home() / "tokengauge" / "antigravity-limits.json"
+
+    def fetch(self):
+        """The last known limits and a note about them."""
+        try:
+            self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with open(self.path.with_suffix(".lock"), "w") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                state = {"limits": [], "lastSuccess": None, "nextAllowed": 0, "error": None}
+                try:
+                    state.update(json.loads(self.path.read_text()))
+                except (OSError, ValueError):
+                    pass
+                now = time.time()
+                if now >= state["nextAllowed"]:
+                    try:
+                        state.update(limits=self.request(), lastSuccess=now, nextAllowed=now + 300, error=None)
+                    except Failure as error:
+                        state.update(error=str(error), nextAllowed=now + 300)
+                    self.path.write_text(json.dumps(state))
+        except OSError:
+            return [], None
+
+        # A window whose reset time has passed is back to zero, even without fresh data.
+        limits = [limit(l["label"], 0, None, "reset") if l["resetsAt"] and l["resetsAt"] <= now else l
+                  for l in state["limits"]]
+        note = state["error"]
+        if note and state["lastSuccess"]:
+            note += f" · showing limits from {clock(state['lastSuccess'])}"
+        return limits, note
+
+    @staticmethod
+    def run(*arguments):
+        command = shutil.which("agy")
+        if not command:
+            raise Failure("agy isn't on the PATH")
+        try:
+            result = subprocess.run([command, *arguments], stdin=subprocess.DEVNULL, capture_output=True,
+                                    text=True, timeout=20, cwd=cache_home() / "tokengauge")
+        except (OSError, subprocess.SubprocessError):
+            raise Failure("Couldn't run agy") from None
+        if result.returncode != 0:
+            raise Failure("agy couldn't report its quota; check that you're signed in")
+        return result.stdout
+
+    def request(self):
+        version = re.search(r"(\d+)\.(\d+)\.(\d+)", self.run("--version"))
+        if not version or tuple(map(int, version.groups())) < self.MINIMUM:
+            raise Failure("Update agy to see quota limits")
+        output = self.run("--log-file", os.devnull, "-p", "/usage", "--output-format", "json")
+        try:
+            groups = json.loads(output)["command"]["data"]["groups"]
+            limits = []
+            for group in groups:
+                for bucket in group["buckets"]:
+                    remaining = bucket.get("remaining_fraction")
+                    if not isinstance(remaining, (int, float)):
+                        continue
+                    window = str(bucket.get("window") or "limit").replace("_", " ").capitalize()
+                    label = f"{window} ({clean_name(group.get('name'), 'models')})"
+                    limits.append(limit(label[:60], min(100, max(0, (1 - remaining) * 100)),
+                                        parse_time(bucket.get("reset_time"))))
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise Failure("agy returned an unexpected quota report") from None
+        return limits
+
+
+def antigravity(cache, quota=None):
+    now = time.time()
+    # A forked conversation repeats its parent's calls.
+    events, seen = [], set()
+    for parsed in cache.scan(antigravity_root(), now - 8 * DAY):
+        for event in parsed:
+            if event.key is None or event.key not in seen:
+                seen.add(event.key)
+                events.append(event)
+    snap = snapshot("antigravity", "Antigravity", events, now)
+    if quota:
+        snap["limits"], snap["note"] = quota.fetch()
+    return snap
+
+
 # ---- Admin APIs
 
 
@@ -802,6 +1011,8 @@ class Collector:
         self.options = options
         self.claude_cache = FileCache(parse_claude)
         self.codex_cache = FileCache(parse_codex)
+        self.antigravity_cache = DatabaseCache()
+        self.antigravity_quota = AntigravityQuota()
         self.account = ClaudeAccount()
         self.anthropic = ApiCache("anthropicAPI", "Anthropic API", anthropic_api)
         self.openai = ApiCache("openAIAPI", "OpenAI API", openai_api)
@@ -816,6 +1027,7 @@ class Collector:
             off = {RECORD_IDS.get(agent, agent) for agent in hidden}
             off |= set() if options.claude and options.account_limits else {"claude"}
             off |= set() if options.codex else {"codex"}
+            off |= set() if options.antigravity else {"antigravity"}
             self.usage.update(off, now)
             records = self.usage.read()
 
@@ -830,6 +1042,9 @@ class Collector:
                                       records.get("claude") if options.account_limits else None))
         if options.codex:
             offer("codex", "Codex", lambda: codex(self.codex_cache, records.get("codex")))
+        if options.antigravity and antigravity_root().is_dir():
+            offer("antigravity", "Antigravity", lambda: antigravity(self.antigravity_cache,
+                                              self.antigravity_quota if options.account_limits else None))
         for agent, record in sorted(records.items()):
             if agent not in RECORD_IDS.values() and uses_record(record):
                 offer(agent, clean_name(record.get("name"), agent), lambda r=record: record_agent(r, now))
@@ -865,8 +1080,9 @@ def main():
     parser.add_argument("--interval", type=float, default=60, help="seconds between refreshes (minimum 15)")
     parser.add_argument("--no-claude", dest="claude", action="store_false")
     parser.add_argument("--no-codex", dest="codex", action="store_false")
+    parser.add_argument("--no-antigravity", dest="antigravity", action="store_false")
     parser.add_argument("--no-account-limits", dest="account_limits", action="store_false",
-                        help="without Omarchy's records, don't use the Claude login")
+                        help="don't ask agy for its quota, or use the Claude login without Omarchy's records")
     parser.add_argument("--no-omarchy", dest="omarchy", action="store_false",
                         help="don't use Omarchy's usage records or run its collectors")
     parser.add_argument("--anthropic-api", action="store_true")

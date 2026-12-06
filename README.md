@@ -11,6 +11,9 @@ Each agent gets a badge with its session / weekly % used. Click for the details:
 
 - **Claude Code and Codex**: plan limits, plus token totals and a breakdown from
   their logs in `~/.claude/projects` and `~/.codex/sessions`
+- **Antigravity CLI** (`agy`): token totals and a breakdown from its
+  conversations in `~/.gemini/antigravity-cli`, plus quota used and reset time
+  from `agy`
 - **Every other agent Omarchy tracks**: Grok, Cursor, Copilot, Qwen, OpenCode and
   more appear on their own once you use them, from the same usage data as
   Omarchy's Agents widget
@@ -90,13 +93,14 @@ save.
 | `claude` | `true` | Track Claude Code |
 | `codex` | `true` | Track Codex CLI |
 | `omarchyAgents` | `true` | Use Omarchy's usage data (see below). Off shows only Claude Code and Codex |
-| `accountLimits` | `true` | Show Claude plan limits (see below) |
+| `antigravity` | `true` | Track Antigravity CLI |
+| `accountLimits` | `true` | Show Claude and Antigravity plan limits (see below) |
 | `blockBudget` | `0` | 5-hour token budget for % gauges when Claude limits are off |
 | `weeklyBudget` | `0` | Rolling 7-day token budget, likewise |
 | `anthropicApi` | `false` | Show Anthropic org usage |
 | `openaiApi` | `false` | Show OpenAI org usage |
 
-Claude Code and Codex token counts exclude cache reads, except in the breakdown.
+Claude Code, Codex and Antigravity token counts exclude cache reads, except in the breakdown.
 Other agents report one total that includes them, so they have no breakdown and
 can look larger.
 
@@ -120,7 +124,9 @@ secret-tool store --label="TokenGauge OpenAI" service dev.tokengauge.apikeys acc
 
 ## What it sends
 
-Log files are read locally and never leave your machine.
+Log files and Antigravity conversation databases are read locally and never
+leave your machine. Antigravity's databases have no published format, so an
+`agy` update could stop its counts from showing.
 
 Plan limits and other agents come from the records in
 `~/.local/state/omarchy/agents/usage/`. Omarchy's `omarchy-agent-usage-update`
@@ -139,7 +145,10 @@ is never refreshed, so this can't sign Claude Code out, and it's never written
 anywhere. If the endpoint is rate-limited, TokenGauge backs off for up to an hour
 and shows the last result with a note.
 
-Set `accountLimits` to `false` to stop Claude limit requests from TokenGauge in
+Antigravity limits come from `agy -p /usage`, run at most once every 5 minutes.
+`agy` contacts Google with its own login, and doesn't start a model turn.
+
+Set `accountLimits` to `false` to stop Antigravity quota checks and Claude limit requests from TokenGauge in
 both cases. Omarchy's Agents widget, if it's on your bar, still makes its own.
 
 Cached results are in `~/.cache/tokengauge/`, shared by the widget on each

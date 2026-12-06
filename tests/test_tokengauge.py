@@ -2,6 +2,7 @@
 import json
 import multiprocessing
 import os
+import sqlite3
 import sys
 import tempfile
 import time
@@ -152,7 +153,7 @@ def record(agent="claude", **fields):
 
 
 def options(**fields):
-    values = {"claude": True, "codex": True, "omarchy": True, "account_limits": True, "anthropic_api": False,
+    values = {"claude": True, "codex": True, "antigravity": False, "omarchy": True, "account_limits": True, "anthropic_api": False,
               "openai_api": False, "block_budget": 0, "weekly_budget": 0, **fields}
     return mock.Mock(**values)
 
@@ -335,6 +336,81 @@ class Logs(unittest.TestCase):
     def test_token_format(self):
         self.assertEqual([tg.fmt_tokens(n) for n in (999, 1500, 2_500_000, 3_000_000_000)],
                          ["999", "2K", "2.5M", "3.0B"])
+
+
+def encode(number, value):
+    def raw(n):
+        out = bytearray()
+        while n > 0x7F:
+            out.append(n & 0x7F | 0x80)
+            n >>= 7
+        return bytes(out + bytes([n]))
+    if isinstance(value, int):
+        return raw(number << 3) + raw(value)
+    return raw(number << 3 | 2) + raw(len(value)) + value
+
+
+class Antigravity(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.root = Path(self.dir.name)
+        self.now = int(time.time())
+
+    def conversation(self, name, response=b"r1"):
+        usage = encode(2, 100) + encode(3, 30) + encode(5, 500) + encode(11, response)
+        step = encode(1, encode(1, self.now)) + encode(9, usage)
+        call = encode(4, encode(11, response)) + encode(19, b"gemini-test")
+        database = sqlite3.connect(self.root / name)
+        database.execute("CREATE TABLE steps (idx integer, metadata blob)")
+        database.execute("CREATE TABLE gen_metadata (idx integer, data blob)")
+        # A step without usage, and a damaged one, count nothing.
+        for index, blob in enumerate((encode(1, encode(1, self.now)), b"\x4a\xff", step)):
+            database.execute("INSERT INTO steps VALUES (?, ?)", (index, blob))
+        database.execute("INSERT INTO gen_metadata VALUES (0, ?)", (encode(1, call),))
+        database.commit()
+        database.close()
+
+    def test_reads_usage_and_model(self):
+        self.conversation("a.db")
+        [event] = tg.parse_antigravity(self.root / "a.db")
+        self.assertEqual((event.ts, event.model, event.tokens), (self.now, "gemini-test", tg.Tokens(100, 30, 500, 0)))
+
+    def test_a_fork_is_not_counted_twice(self):
+        self.conversation("a.db")
+        self.conversation("fork.db")
+        with mock.patch.object(tg, "antigravity_root", lambda: self.root):
+            snap = tg.antigravity(tg.DatabaseCache())
+        self.assertEqual(snap["today"]["billable"], 130)
+
+    def test_unreadable_database_is_skipped(self):
+        (self.root / "bad.db").write_text("not a database")
+        self.assertEqual(tg.DatabaseCache().scan(self.root, 0), [])
+
+    def quota(self, version, report):
+        quota = tg.AntigravityQuota()
+        calls = []
+
+        def run(*arguments):
+            calls.append(arguments)
+            return version if arguments == ("--version",) else report
+
+        quota.run = run
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(self.root)}):
+            quota.path = tg.cache_home() / "tokengauge" / "antigravity-limits.json"
+            return quota.fetch(), calls
+
+    def test_quota_reports_percent_used_and_reset(self):
+        report = json.dumps({"command": {"data": {"groups": [{"name": "Gemini Models", "buckets": [
+            {"window": "weekly", "remaining_fraction": 0.75, "reset_time": "2099-01-01T00:00:00Z"}]}]}}})
+        (limits, note), _ = self.quota("1.5.9", report)
+        self.assertEqual((limits[0]["label"], limits[0]["percent"], note), ("Weekly (Gemini Models)", 25, None))
+        self.assertIsNotNone(limits[0]["resetsAt"])
+
+    def test_old_agy_is_never_sent_the_prompt(self):
+        (limits, note), calls = self.quota("1.1.10", "")
+        self.assertEqual((limits, calls), ([], [("--version",)]))
+        self.assertIn("Update agy", note)
 
 
 if __name__ == "__main__":
