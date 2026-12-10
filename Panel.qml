@@ -43,6 +43,10 @@ Panel {
   readonly property bool loaded: snapshot.providers !== undefined
   readonly property string display: setting("display", "badges")
   readonly property real warnPercent: Number(setting("warnPercent", 80))
+  // Text glyphs by agent id from the `icons` setting; they replace the
+  // drawn marks. Antigravity gets the Nerd Font dinosaur unless overridden.
+  readonly property var icons: Object.assign({ antigravity: String.fromCodePoint(0xf1362) },
+                                             setting("icons", {}))
 
   readonly property color fg: bar ? bar.foreground : Color.foreground
   readonly property color dimFg: Qt.darker(fg, 1.4)
@@ -497,8 +501,8 @@ Panel {
   }
 
   // Hand-drawn marks in the style of Claude and ChatGPT, tuned to stay legible
-  // at bar size. Antigravity gets the Nerd Font dinosaur; any other agent gets
-  // its initial in a ring.
+  // at bar size, unless the `icons` setting gives the agent a text glyph. Any
+  // other agent gets its initial in a ring.
   component ToolGlyph: Canvas {
     id: glyph
     property string provider: ""
@@ -506,7 +510,7 @@ Panel {
     property color tint: root.fg
     readonly property bool spark: provider === "claudeCode" || provider === "anthropicAPI"
     readonly property bool knot: provider === "codex" || provider === "openAIAPI"
-    readonly property bool dino: provider === "antigravity"
+    readonly property string iconText: typeof root.icons[provider] === "string" ? root.icons[provider] : ""
 
     width: Style.space(16)
     height: width
@@ -514,6 +518,7 @@ Panel {
     onTintChanged: requestPaint()
     onProviderChanged: requestPaint()
     onNameChanged: requestPaint()
+    onIconTextChanged: requestPaint()
     onWidthChanged: requestPaint()
 
     onPaint: {
@@ -523,7 +528,7 @@ Panel {
       ctx.translate(width / 2, height / 2)
       ctx.fillStyle = tint
       ctx.strokeStyle = tint
-      if (dino) {
+      if (iconText !== "") {
         // Drawn by the Text below.
       } else if (spark) {
         // Rays of uneven length and spacing, narrow at the center and blunt at
@@ -570,9 +575,9 @@ Panel {
     }
 
     Text {
-      visible: glyph.dino
+      visible: glyph.iconText !== ""
       anchors.centerIn: parent
-      text: String.fromCodePoint(0xf1362)  // md-google_downasaur
+      text: glyph.iconText
       color: glyph.tint
       font.family: root.fontFamily
       font.pixelSize: glyph.height
