@@ -99,6 +99,7 @@ save.
 | `weeklyBudget` | `0` | Rolling 7-day token budget, likewise |
 | `anthropicApi` | `false` | Show Anthropic org usage |
 | `openaiApi` | `false` | Show OpenAI org usage |
+| `icons` | `{}` | Text glyphs by agent id, replacing the drawn marks (see below) |
 
 Claude Code, Codex and Antigravity token counts exclude cache reads, except in the breakdown.
 Other agents report one total that includes them, so they have no breakdown and
@@ -112,6 +113,20 @@ can look larger.
 | `highest` | ![Highest limit percent](images/bar-highest.png) |
 | `tokens` | ![Tokens used today](images/bar-tokens.png) |
 | `icon` | ![Icon only](images/bar-icon.png) |
+
+### Icons
+
+Claude and Codex get drawn marks, Antigravity gets the Nerd Font dinosaur
+(`󱍢`, U+F1362), and other agents get their initial in a ring. Give any agent a
+text glyph instead with `icons`, keyed by agent id:
+
+```json
+{ "id": "dev.tayters.tokengauge", "icons": { "claudeCode": "󰚩", "antigravity": "󰊭" } }
+```
+
+The ids are `claudeCode`, `codex`, `antigravity`, `anthropicAPI`, `openAIAPI`,
+and Omarchy's own id for any other agent. Glyphs render in the bar's font, so
+Nerd Font icons work.
 
 ### Admin API keys
 
