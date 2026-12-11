@@ -20,6 +20,9 @@ Each agent gets a badge with its session / weekly % used. Click for the details:
 - **Anthropic / OpenAI API** (optional): org-wide usage through Admin API keys
   stored in your keyring
 
+Claude Code, Codex and Antigravity only appear once their session folders exist,
+so an agent you've never run on this machine stays out of the bar and the list.
+
 Agents without plan limits show today's tokens on the bar, and only on days you
 use them.
 

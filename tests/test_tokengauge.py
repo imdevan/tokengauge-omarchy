@@ -265,6 +265,13 @@ class Records(unittest.TestCase):
         collector.command(b"show claudeCode\n")
         self.assertEqual(tg.HiddenAgents().load(), set())
 
+    def test_agent_without_session_data_is_not_offered(self):
+        (Path(self.dir.name) / "codex" / "sessions").rmdir()
+        self.write(record("codex", name="Codex"))
+        snap = self.collector().collect()
+        self.assertEqual([p["id"] for p in snap["providers"]], ["claudeCode"])
+        self.assertEqual([a["id"] for a in snap["agents"]], ["claudeCode"])
+
     def test_bad_commands_change_nothing(self):
         self.collector().command(b"refresh\nhide ../x\nhide a b\n\xff\n")
         self.assertEqual(tg.HiddenAgents().load(), set())

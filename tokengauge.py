@@ -548,9 +548,12 @@ class HiddenAgents:
             pass
 
 
+def claude_root():
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
+
+
 def claude_code(options, cache, account, record=None):
-    home = os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"
-    root = Path(home) / "projects"
+    root = claude_root()
     if not root.is_dir():
         return failed("claudeCode", "Claude Code", "No ~/.claude/projects directory")
 
@@ -641,9 +644,12 @@ def parse_codex(path):
     return events, rate
 
 
+def codex_root():
+    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "sessions"
+
+
 def codex(cache, record=None):
-    home = os.environ.get("CODEX_HOME") or Path.home() / ".codex"
-    root = Path(home) / "sessions"
+    root = codex_root()
     if not root.is_dir():
         return failed("codex", "Codex", "No ~/.codex/sessions directory")
 
@@ -1022,12 +1028,16 @@ class Collector:
     def collect(self):
         options, providers, agents = self.options, [], []
         now, hidden = time.time(), self.hidden.load()
+        # An agent whose session data isn't on this machine isn't offered at all.
+        use_claude = options.claude and claude_root().is_dir()
+        use_codex = options.codex and codex_root().is_dir()
+        use_antigravity = options.antigravity and antigravity_root().is_dir()
         records = {}
         if options.omarchy:
             off = {RECORD_IDS.get(agent, agent) for agent in hidden}
-            off |= set() if options.claude and options.account_limits else {"claude"}
-            off |= set() if options.codex else {"codex"}
-            off |= set() if options.antigravity else {"antigravity"}
+            off |= set() if use_claude and options.account_limits else {"claude"}
+            off |= set() if use_codex else {"codex"}
+            off |= set() if use_antigravity else {"antigravity"}
             self.usage.update(off, now)
             records = self.usage.read()
 
@@ -1036,13 +1046,13 @@ class Collector:
             if agent not in hidden:
                 providers.append(build())
 
-        if options.claude:
+        if use_claude:
             offer("claudeCode", "Claude Code",
                   lambda: claude_code(options, self.claude_cache, self.account,
                                       records.get("claude") if options.account_limits else None))
-        if options.codex:
+        if use_codex:
             offer("codex", "Codex", lambda: codex(self.codex_cache, records.get("codex")))
-        if options.antigravity and antigravity_root().is_dir():
+        if use_antigravity:
             offer("antigravity", "Antigravity", lambda: antigravity(self.antigravity_cache,
                                               self.antigravity_quota if options.account_limits else None))
         for agent, record in sorted(records.items()):
