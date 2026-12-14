@@ -43,6 +43,7 @@ Panel {
   readonly property bool loaded: snapshot.providers !== undefined
   readonly property string display: setting("display", "badges")
   readonly property real warnPercent: Number(setting("warnPercent", 80))
+  readonly property bool hideAtLimit: setting("hideAtLimit", true)
   // Text glyphs by agent id from the `icons` setting; they replace the
   // drawn marks. Antigravity gets the Nerd Font dinosaur unless overridden.
   readonly property var icons: Object.assign({ antigravity: String.fromCodePoint(0xf1362) },
@@ -140,6 +141,16 @@ Panel {
 
   function isOrgApi(id) { return id === "anthropicAPI" || id === "openAIAPI" }
 
+  // An agent that has used up any of its limit windows, which `hideAtLimit`
+  // keeps off the bar until the window resets.
+  function atLimit(provider) {
+    var percents = knownPercents(provider)
+    for (var i = 0; i < percents.length; i++) if (percents[i] >= 100) return true
+    return false
+  }
+
+  function onBar(provider) { return !(hideAtLimit && atLimit(provider)) }
+
   // One badge per agent with its session and weekly % (the first two limit
   // windows), or its current token count when no limits are known. An agent
   // with no limits stays off the bar on days it isn't used.
@@ -147,7 +158,7 @@ Panel {
     var list = []
     for (var i = 0; i < providers.length; i++) {
       var p = providers[i]
-      if (isOrgApi(p.id) || p.error) continue
+      if (isOrgApi(p.id) || p.error || !onBar(p)) continue
       var percents = knownPercents(p).slice(0, 2)
       if (percents.length === 0 && p.id !== "claudeCode" && p.id !== "codex" && p.today.billable === 0) continue
       var fallback = ""
@@ -163,7 +174,7 @@ Panel {
   readonly property real highestPercent: {
     var highest = -1
     for (var i = 0; i < providers.length; i++)
-      highest = Math.max.apply(null, [highest].concat(knownPercents(providers[i])))
+      if (onBar(providers[i])) highest = Math.max.apply(null, [highest].concat(knownPercents(providers[i])))
     return highest
   }
 

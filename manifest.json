@@ -41,6 +41,12 @@
         "defaultValue": 80
       },
       {
+        "key": "hideAtLimit",
+        "type": "boolean",
+        "label": "Hide agents that reach a limit",
+        "defaultValue": true
+      },
+      {
         "key": "refreshSeconds",
         "type": "integer",
         "label": "Refresh interval (seconds)",

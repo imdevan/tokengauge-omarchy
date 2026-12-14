@@ -92,6 +92,7 @@ save.
 |---|---|---|
 | `display` | `"badges"` | `badges`, `highest` (highest limit %), `tokens` (tokens today) or `icon` |
 | `warnPercent` | `80` | Turn red from this %. Yellow starts at 50% |
+| `hideAtLimit` | `true` | Leave an agent off the bar while any of its limits is at 100%, such as `agy` once its quota is spent. It stays in the panel |
 | `refreshSeconds` | `60` | How often to read the logs, at least 15 |
 | `claude` | `true` | Track Claude Code |
 | `codex` | `true` | Track Codex CLI |
