@@ -14,6 +14,9 @@
   "card.output": "Output",
   "card.cacheWrite": "Cache write",
   "card.cacheRead": "Cache read",
+  "card.onTrack": "On track (weekly)",
+  "card.paceAtReset": "%1% by reset",
+  "card.paceFull": "100% in %1",
   "bar.limits": "%1 %2",
   "bar.tokensToday": "%1 tokens today"
 }

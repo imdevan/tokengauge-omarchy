@@ -110,6 +110,28 @@ Panel {
 
   function formatPercent(percent) { return formatNumber(Math.round(percent), 0) }
 
+  // ---- weekly pace
+  // Extrapolates the weekly window's usage so far at the same rate to its
+  // reset. Null when there's no weekly window with a reset time, or too little
+  // of the week has passed to judge.
+
+  readonly property real weekSeconds: 7 * 24 * 3600
+
+  function weeklyPace(limits) {
+    var now = nowMs / 1000
+    var weekly = (limits || []).filter(function(l) {
+      return /week/i.test(l.label || "") && typeof l.percent === "number" && l.percent >= 0
+          && l.resetsAt && l.resetsAt > now
+    })[0]
+    if (!weekly) return null
+    var elapsed = weekSeconds - (weekly.resetsAt - now)
+    if (elapsed < 3600) return null
+    var rate = weekly.percent / elapsed
+    var projected = weekly.percent + rate * (weekly.resetsAt - now)
+    var fullAt = rate > 0 ? now + (100 - weekly.percent) / rate : 0
+    return { projected: projected, fullAt: projected >= 100 ? fullAt : 0 }
+  }
+
   function formatRelative(epochSeconds) {
     var seconds = Math.floor(epochSeconds - nowMs / 1000)
     if (seconds <= 0) return "now"
@@ -789,6 +811,7 @@ Panel {
     readonly property var models: (provider.topModels || []).slice(0, 3)
     readonly property bool showDaily: days.some(function(d) { return d.tokens > 0 })
     readonly property bool open: root.expanded[provider.id] === true
+    readonly property var pace: hasError ? null : root.weeklyPace(provider.limits)
 
     implicitHeight: cardColumn.implicitHeight + Style.space(20)
     radius: Style.cornerRadius
@@ -909,6 +932,26 @@ Panel {
         BreakdownRow { width: parent.width; label: strings.t("card.output"); today: card.today.output || 0; week: card.week.output || 0 }
         BreakdownRow { width: parent.width; label: strings.t("card.cacheWrite"); today: card.today.cacheWrite || 0; week: card.week.cacheWrite || 0 }
         BreakdownRow { width: parent.width; label: strings.t("card.cacheRead"); today: card.today.cacheRead || 0; week: card.week.cacheRead || 0 }
+      }
+
+      Item {
+        visible: !!card.pace
+        width: parent.width
+        height: paceLabel.implicitHeight
+
+        PlainLabel {
+          id: paceLabel
+          text: strings.t("card.onTrack")
+          color: root.dimFg
+        }
+
+        PlainLabel {
+          anchors.right: parent.right
+          text: !card.pace ? ""
+              : card.pace.fullAt ? strings.t("card.paceFull").arg(root.formatRelative(card.pace.fullAt))
+              : strings.t("card.paceAtReset").arg(root.formatPercent(card.pace.projected))
+          color: card.pace ? root.percentColor(card.pace.projected) : root.fg
+        }
       }
 
       PlainLabel {
