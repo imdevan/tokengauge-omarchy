@@ -47,6 +47,12 @@
         "defaultValue": true
       },
       {
+        "key": "colors",
+        "type": "boolean",
+        "label": "Color bar percents",
+        "defaultValue": true
+      },
+      {
         "key": "refreshSeconds",
         "type": "integer",
         "label": "Refresh interval (seconds)",

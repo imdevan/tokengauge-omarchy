@@ -44,6 +44,8 @@ Panel {
   readonly property string display: setting("display", "badges")
   readonly property real warnPercent: Number(setting("warnPercent", 80))
   readonly property bool hideAtLimit: setting("hideAtLimit", true)
+  // Off leaves the bar's percents in the bar's text color. The panel keeps its colors.
+  readonly property bool barColors: setting("colors", true)
   // Text glyphs by agent id from the `icons` setting; they replace the
   // drawn marks. Antigravity gets the Nerd Font dinosaur unless overridden.
   readonly property var icons: Object.assign({ antigravity: String.fromCodePoint(0xf1362) },
@@ -97,6 +99,8 @@ Panel {
     if (percent >= 50) return cautionColor
     return okColor
   }
+
+  function barPercentColor(percent) { return barColors ? percentColor(percent) : barForeground }
 
   // ---- formatting
 
@@ -394,7 +398,7 @@ Panel {
                 BarText {
                   text: root.formatPercent(percentItem.modelData)
                     + (percentItem.index === badge.modelData.percents.length - 1 && !button.vertical ? "%" : "")
-                  color: root.percentColor(percentItem.modelData)
+                  color: root.barPercentColor(percentItem.modelData)
                 }
               }
             }
@@ -412,7 +416,7 @@ Panel {
       BarText {
         visible: !root.showBadges && root.barText !== ""
         text: root.barText
-        color: root.display !== "tokens" && root.highestPercent >= 0 ? root.percentColor(root.highestPercent) : root.barForeground
+        color: root.display !== "tokens" && root.highestPercent >= 0 ? root.barPercentColor(root.highestPercent) : root.barForeground
       }
     }
   }

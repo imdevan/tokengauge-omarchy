@@ -26,7 +26,8 @@ so an agent you've never run on this machine stays out of the bar and the list.
 Agents without plan limits show today's tokens on the bar, and only on days you
 use them.
 
-Badges use your theme's green and yellow, then turn red at `warnPercent`:
+Badges use your theme's green and yellow, then turn red at `warnPercent`
+(set `colors` to `false` for plain bar text):
 
 ![Badges turning red past the warning level](images/bar-warning.png)
 
@@ -93,6 +94,7 @@ save.
 | `display` | `"badges"` | `badges`, `highest` (highest limit %), `tokens` (tokens today) or `icon` |
 | `warnPercent` | `80` | Turn red from this %. Yellow starts at 50% |
 | `hideAtLimit` | `true` | Leave an agent off the bar while any of its limits is at 100%, such as `agy` once its quota is spent. It stays in the panel |
+| `colors` | `true` | Color the bar's percents green, yellow and red. Off shows them in the bar's text color. The panel keeps its colors |
 | `refreshSeconds` | `60` | How often to read the logs, at least 15 |
 | `claude` | `true` | Track Claude Code |
 | `codex` | `true` | Track Codex CLI |
